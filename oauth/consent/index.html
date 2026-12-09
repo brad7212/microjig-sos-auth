@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MicroJig – Authorize access</title>
+<style>
+  body{font-family:system-ui,sans-serif;max-width:420px;margin:12vh auto;padding:0 20px;color:#1a1a1a}
+  h1{font-size:1.25rem}
+  input,button{font:inherit;padding:10px;margin:6px 0;width:100%;box-sizing:border-box}
+  button{cursor:pointer}
+  .row{display:flex;gap:10px}
+  .row button{flex:1}
+  .err{color:#b00020}
+  .muted{color:#666;font-size:.9rem}
+</style>
+</head>
+<body>
+<h1>MicroJig – Authorize access</h1>
+<div id="app"><p class="muted">Loading…</p></div>
+
+<script type="module">
+import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
+
+const sb = createClient(
+  "https://ejmvvapinchiqrzhhrac.supabase.co",
+  "sb_publishable_7ViHjg7_RkaAoGyGy61DEA_pWPsi6PI"
+);
+const app = document.getElementById("app");
+const authId = new URLSearchParams(location.search).get("authorization_id");
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fail = (m) => { app.innerHTML = `<p class="err">${esc(m)}</p>`; };
+
+function showLogin(msg) {
+  app.innerHTML = `
+    <p>Sign in to continue.</p>
+    ${msg ? `<p class="err">${esc(msg)}</p>` : ""}
+    <form id="f">
+      <input id="email" type="email" placeholder="Email" autocomplete="username" required>
+      <input id="pw" type="password" placeholder="Password" autocomplete="current-password" required>
+      <button type="submit">Sign in</button>
+    </form>`;
+  document.getElementById("f").onsubmit = async (e) => {
+    e.preventDefault();
+    const { error } = await sb.auth.signInWithPassword({
+      email: document.getElementById("email").value,
+      password: document.getElementById("pw").value,
+    });
+    if (error) return showLogin(error.message);
+    load();
+  };
+}
+
+async function load() {
+  if (!authId) return fail("Missing authorization_id. Start from Claude.");
+  const { data: { user } } = await sb.auth.getUser();
+  if (!user) return showLogin();
+
+  const { data, error } = await sb.auth.oauth.getAuthorizationDetails(authId);
+  if (error || !data) return fail(error?.message || "Invalid or expired authorization request.");
+  if (!("authorization_id" in data)) { location.href = data.redirect_url; return; }
+
+  app.innerHTML = `
+    <p>Signed in as <strong>${esc(user.email)}</strong>.</p>
+    <p><strong>${esc(data.client?.name)}</strong> wants to read MicroJig SOS Inventory data on your behalf.</p>
+    <p class="muted">Redirects to: ${esc(data.redirect_uri)}</p>
+    <div class="row">
+      <button id="ok">Approve</button>
+      <button id="no">Deny</button>
+    </div>`;
+
+  const decide = async (approve) => {
+    const fn = approve ? "approveAuthorization" : "denyAuthorization";
+    const { data: r, error: e } = await sb.auth.oauth[fn](authId);
+    if (e) return fail(e.message);
+    location.href = r.redirect_url;
+  };
+  document.getElementById("ok").onclick = () => decide(true);
+  document.getElementById("no").onclick = () => decide(false);
+}
+
+load();
+</script>
+</body>
+</html>
